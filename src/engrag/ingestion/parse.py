@@ -8,9 +8,11 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
+from engrag.ingestion.transcribe import MEDIA_EXTS, transcribe
+
 TEXT_EXTS = {".md", ".markdown", ".txt"}
 DOCLING_EXTS = {".pdf", ".docx", ".pptx", ".html", ".htm"}
-SUPPORTED_EXTS = TEXT_EXTS | DOCLING_EXTS
+SUPPORTED_EXTS = TEXT_EXTS | DOCLING_EXTS | MEDIA_EXTS
 
 PAGE_BREAK = "<!-- page-break -->"
 IMG_MARK = "<!-- engrag-image -->"
@@ -130,6 +132,8 @@ def parse_file(path: Path, assets_dir=None, caption_fn=None, max_images=25, ocr=
     ext = path.suffix.lower()
     if ext in TEXT_EXTS:
         return Parsed(path.read_text(encoding="utf-8", errors="replace"))
+    if ext in MEDIA_EXTS:
+        return Parsed(transcribe(path))
     if ext in DOCLING_EXTS:
         with_images = bool(assets_dir or caption_fn)
         doc = _get_converter(with_images, ocr).convert(str(path)).document

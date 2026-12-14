@@ -38,6 +38,9 @@ export const api = {
     return call("/files", { method: "POST", body: fd });
   },
   deleteFile: (id) => call(`/files/${id}`, { method: "DELETE" }),
+  addLink: (url) => call("/files/link", json({ url })),
+  study: (id, kind, refresh) => call(`/files/${id}/${kind}?refresh=${!!refresh}`, { method: "POST" }),
+  summarize: (id) => call(`/files/${id}/summary`, { method: "POST" }),
   ask: (question, sessionId, fileIds, corpus = "uploads") =>
     call("/ask", json({
       question, session_id: sessionId, corpus,

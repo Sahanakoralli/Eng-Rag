@@ -134,6 +134,20 @@ r2 = requests.post(f"{B}/ask", json={"question": "and for M12?", "session_id": r
 ```
 Set `API_KEY` in `.env` to require an `X-API-Key` header. Keep the default host (127.0.0.1) unless you set a key.
 
+## Video and audio (class recordings)
+
+Upload an MP4, MKV, MOV, WEBM, AVI, MP3, WAV, M4A, OGG or FLAC file like any other document. It is transcribed on your
+machine with faster-whisper, indexed with timestamps, and answers cite the time range. Use **Summarize** on a file
+(or `POST /files/{id}/summary`) for notes on the whole class. Only speech is read, not the slides or board.
+
+You can also paste a YouTube, Vimeo or public Google Drive link (needs Node.js 22+ or Deno). The **Quiz** and
+**Flashcards** tabs are made from any ready file. Speech in other languages, such as Hindi or Kannada, is translated
+to English (`WHISPER_TASK=translate`); `WHISPER_MODEL=medium` is more accurate for those.
+
+Settings in `.env`: `WHISPER_MODEL` (default `small`; `base` is faster, `medium` is more accurate),
+`WHISPER_LANGUAGE` (e.g. `en`; blank = detect), `MAX_MEDIA_MB` (default 2000). The model downloads on first use.
+Transcripts go to your LLM provider when you ask or summarize.
+
 ## React chat UI (`frontend/`)
 
 A ChatGPT-style interface: chat history sidebar (grouped by day, searchable, deletable), document upload

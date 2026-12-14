@@ -31,8 +31,12 @@ from engrag import auth as accounts
 from engrag import sms
 from engrag.config import settings
 from engrag.generation.chat import Session, chat_turn, safe_name
+from engrag.generation.study import make as make_study
+from engrag.generation.summarize import summarize
 from engrag.ingestion import index as idx
+from engrag.ingestion.fetch import check_url, download
 from engrag.ingestion.parse import SUPPORTED_EXTS
+from engrag.ingestion.transcribe import MEDIA_EXTS
 from engrag.retrieval.search import Retriever
 
 
@@ -87,6 +91,10 @@ class AskRequest(BaseModel):
         if not v.strip():
             raise ValueError("question must not be blank")
         return v.strip()
+
+
+class LinkRequest(BaseModel):
+    url: str = Field(min_length=8, max_length=2000)
 
 
 class SignupRequest(BaseModel):
@@ -195,6 +203,7 @@ def create_app(client=None, embedder=None, library_collection=None, uploads_dir=
     S.throttle = accounts.LoginThrottle()
     S.otp_throttle = accounts.LoginThrottle(max_failures=10, window=3600)  # OTP requests per client address per hour
     S.max_bytes = int((settings.max_upload_mb if max_upload_mb is None else max_upload_mb) * 1024 * 1024)
+    S.max_media_bytes = int(settings.max_media_mb * 1024 * 1024)
     S.ocr = settings.upload_ocr if ocr is None else ocr
     S.uploads_collection = settings.uploads_collection
     S.library_collection = library_collection or settings.collection
@@ -240,9 +249,11 @@ def create_app(client=None, embedder=None, library_collection=None, uploads_dir=
         meta = read_meta(fid)
         if not meta:
             return
-        update_meta(fid, status="processing", error="")
         manifest = S.uploads_dir.parent / "uploads_manifest.json"
         try:
+            if not meta["doc_id"]:
+                meta = fetch_link(fid, meta["url"])
+            update_meta(fid, status="processing", error="")
             stats = ingest(S.uploads_dir, embedder=S.embedder, client=S.client, ocr=S.ocr, log=lambda *_: None,
                            collection=S.uploads_collection, manifest_path=manifest,
                            processed_dir=S.uploads_dir.parent / "uploads_processed", only={meta["doc_id"]})
@@ -252,6 +263,18 @@ def create_app(client=None, embedder=None, library_collection=None, uploads_dir=
             update_meta(fid, status="ready", chunks=entry.get("chunks", 0), error="")
         except Exception as e:  # noqa: BLE001 - report on the file, never crash the worker
             update_meta(fid, status="failed", error=f"{type(e).__name__}: {e}"[:500])
+
+    def fetch_link(fid: str, url: str) -> dict:
+        update_meta(fid, status="downloading", error="")
+        tmp = S.uploads_dir / fid / "download"
+        shutil.rmtree(tmp, ignore_errors=True)  # leftovers of an interrupted download
+        tmp.mkdir()
+        got = download(url, tmp, S.max_media_bytes)
+        name = _safe_filename(got.name)
+        target = got.replace(S.uploads_dir / fid / name)
+        shutil.rmtree(tmp, ignore_errors=True)
+        _write_json(S.uploads_dir / fid / f"{name}.meta.json", {"file_id": fid, "filename": name, "source_url": url})
+        return update_meta(fid, filename=name, doc_id=f"{fid}/{name}", size_bytes=target.stat().st_size)
 
     def worker() -> None:
         while True:
@@ -279,7 +302,7 @@ def create_app(client=None, embedder=None, library_collection=None, uploads_dir=
             thread = threading.Thread(target=worker, daemon=True, name="ingest-worker")
             thread.start()
             for m in all_meta():  # files interrupted by a restart: process them again
-                if m.get("status") in ("queued", "processing"):
+                if m.get("status") in ("queued", "downloading", "processing"):
                     update_meta(m["file_id"], status="queued")
                     S.queue.put(m["file_id"])
         yield
@@ -415,12 +438,13 @@ def create_app(client=None, embedder=None, library_collection=None, uploads_dir=
         folder = S.uploads_dir / fid
         folder.mkdir(parents=True, exist_ok=True)
         target, size = folder / name, 0
+        limit = S.max_media_bytes if ext in MEDIA_EXTS else S.max_bytes
         try:
             with target.open("wb") as out:
                 while chunk := file.file.read(1 << 20):
                     size += len(chunk)
-                    if size > S.max_bytes:
-                        raise HTTPException(413, f"File is larger than {S.max_bytes / 1024 / 1024:g} MB.")
+                    if size > limit:
+                        raise HTTPException(413, f"File is larger than {limit / 1024 / 1024:g} MB.")
                     out.write(chunk)
             if size == 0:
                 raise HTTPException(400, "The file is empty.")
@@ -432,6 +456,26 @@ def create_app(client=None, embedder=None, library_collection=None, uploads_dir=
         doc_id = f"{fid}/{name}"
         _write_json(folder / f"{name}.meta.json", {"file_id": fid, "filename": name})  # becomes chunk metadata
         meta = {"file_id": fid, "filename": name, "doc_id": doc_id, "size_bytes": size, "status": "queued",
+                "chunks": 0, "error": "", "uploaded_at": time.time(), "owner_id": user["id"]}
+        _write_json(meta_path(fid), meta)
+        if sync_ingest:
+            process_file(fid)
+            return read_meta(fid)
+        S.queue.put(fid)
+        return meta
+
+    @app.post("/files/link", status_code=202, dependencies=auth)
+    def add_link(req: LinkRequest, user: dict = Depends(current_user)):
+        try:
+            url = check_url(req.url)
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+        for m in all_meta():  # same link again: don't download and transcribe it twice
+            if m.get("url") == url and m.get("owner_id") == user["id"] and m["status"] != "failed":
+                return m
+        fid = uuid.uuid4().hex[:12]
+        (S.uploads_dir / fid).mkdir(parents=True, exist_ok=True)
+        meta = {"file_id": fid, "filename": url, "url": url, "doc_id": "", "size_bytes": 0, "status": "queued",
                 "chunks": 0, "error": "", "uploaded_at": time.time(), "owner_id": user["id"]}
         _write_json(meta_path(fid), meta)
         if sync_ingest:
@@ -456,9 +500,10 @@ def create_app(client=None, embedder=None, library_collection=None, uploads_dir=
         m = read_meta(file_id)
         if not m or not visible(m, user):
             raise HTTPException(404, "Unknown file id.")
-        if m["status"] == "processing":
+        if m["status"] in ("downloading", "processing"):
             raise HTTPException(409, "The file is being processed right now. Try again in a moment.")
-        idx.delete_doc(S.client, S.uploads_collection, m["doc_id"])
+        if m["doc_id"]:
+            idx.delete_doc(S.client, S.uploads_collection, m["doc_id"])
         manifest = S.uploads_dir.parent / "uploads_manifest.json"
         if manifest.exists():
             data = json.loads(manifest.read_text(encoding="utf-8"))
@@ -466,6 +511,39 @@ def create_app(client=None, embedder=None, library_collection=None, uploads_dir=
                 _write_json(manifest, data)
         shutil.rmtree(S.uploads_dir / file_id, ignore_errors=True)
         return {"deleted": file_id}
+
+    def from_file(file_id: str, user: dict, kind: str, key: str, build, refresh: bool) -> dict:
+        """Make something (summary, quiz, flashcards) from a whole file, saved after the first time."""
+        m = read_meta(file_id)
+        if not m or not visible(m, user):
+            raise HTTPException(404, "Unknown file id.")
+        if m["status"] != "ready":
+            raise HTTPException(409, f"'{m['filename']}' is not ready yet (status: {m['status']}).")
+        cached = S.uploads_dir / file_id / f"{kind}.json"
+        if cached.exists() and not refresh:
+            return json.loads(cached.read_text(encoding="utf-8"))
+        md = S.uploads_dir.parent / "uploads_processed" / f"{m['doc_id'].replace('/', '__')}.md"
+        if not md.exists():
+            raise HTTPException(409, "The extracted text is missing. Upload the file again.")
+        try:
+            result = build(md.read_text(encoding="utf-8"))
+        except Exception as e:  # noqa: BLE001
+            raise HTTPException(502, f"Could not create the {kind}: {type(e).__name__}: {str(e)[:300]}") from e
+        out = {"file_id": file_id, "filename": m["filename"], key: result}
+        _write_json(cached, out)
+        return out
+
+    @app.post("/files/{file_id}/summary", dependencies=auth)
+    def summarize_file(file_id: str, refresh: bool = False, user: dict = Depends(current_user)):
+        return from_file(file_id, user, "summary", "summary", summarize, refresh)
+
+    @app.post("/files/{file_id}/quiz", dependencies=auth)
+    def quiz_file(file_id: str, refresh: bool = False, user: dict = Depends(current_user)):
+        return from_file(file_id, user, "quiz", "items", lambda t: make_study("quiz", t), refresh)
+
+    @app.post("/files/{file_id}/flashcards", dependencies=auth)
+    def flashcards_file(file_id: str, refresh: bool = False, user: dict = Depends(current_user)):
+        return from_file(file_id, user, "flashcards", "items", lambda t: make_study("flashcards", t), refresh)
 
     # ---------- asking
     def scope(corpus: str, file_ids: list[str] | None, user: dict):
@@ -660,7 +738,7 @@ details{margin-top:8px;font-size:12.5px;color:var(--mut)}details div{padding:2px
   </section>
   <section class="card">
    <h2>Your files</h2>
-   <input type="file" id="pick" accept=".pdf,.docx,.pptx,.html,.htm,.md,.txt">
+   <input type="file" id="pick" accept=".pdf,.docx,.pptx,.html,.htm,.md,.txt,video/*,audio/*">
    <div class="row"><button class="primary" id="up">Upload</button><span class="hint" id="upmsg"></span></div>
    <div id="files"></div>
   </section>

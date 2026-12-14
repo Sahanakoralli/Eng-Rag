@@ -12,6 +12,12 @@ openai>=1.50
 anthropic>=0.40
 google-genai>=1.0
 
+# Speech to text for video/audio (runs locally; no separate ffmpeg install needed)
+faster-whisper>=1.0
+av>=11,<19  # PyAV 19 breaks faster-whisper 1.2.1
+# Video links (YouTube also needs Node.js or Deno installed)
+yt-dlp[default]
+
 # Web API + chat page
 fastapi>=0.110
 uvicorn>=0.29

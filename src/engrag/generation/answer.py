@@ -8,7 +8,7 @@ from engrag.retrieval.search import Hit
 
 REFUSAL = "I could not find this in the provided documents."
 
-SYSTEM = f"""You answer questions about engineering and construction documents.
+SYSTEM = f"""You answer questions about engineering and construction documents and class recording transcripts.
 Use ONLY the numbered sources provided. Rules:
 1. Cite the supporting source after every claim, like [1] or [2][3].
 2. Copy numbers, units, part numbers and limits exactly as written. Never round or convert.

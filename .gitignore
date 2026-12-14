@@ -17,7 +17,10 @@ frontend/dist/
 data/users.db
 data/qa_log.jsonl
 data
-
-
-data/qa_log.jsonl
 data/users.db
+data/qa_log.jsonl
+data/chats/
+data/uploads/
+data/uploads_processed/
+data/uploads_manifest.json
+data/*.zip

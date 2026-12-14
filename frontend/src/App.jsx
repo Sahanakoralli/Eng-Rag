@@ -4,6 +4,7 @@ import Sidebar from "./components/Sidebar.jsx";
 import ChatView from "./components/ChatView.jsx";
 import Composer from "./components/Composer.jsx";
 import DocsPanel from "./components/DocsPanel.jsx";
+import StudyPanel from "./components/StudyPanel.jsx";
 
 const SEL_KEY = "engrag_selected_files";
 const CORPUS_KEY = "engrag_corpus";
@@ -26,6 +27,7 @@ export default function App() {
   const [corpus, setCorpus] = useState(() => localStorage.getItem(CORPUS_KEY) || "");  // "uploads" | "library" ("" = not chosen yet)
   const [libraryAvailable, setLibraryAvailable] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [tab, setTab] = useState("chat");
   const [needsKey, setNeedsKey] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [docsOpen, setDocsOpen] = useState(true);
@@ -60,7 +62,7 @@ export default function App() {
   // poll while any file is still being indexed; auto-select files the moment they become ready
   useEffect(() => {
     clearTimeout(pollRef.current);
-    if (files.some((f) => f.status === "queued" || f.status === "processing")) {
+    if (files.some((f) => ["queued", "downloading", "processing"].includes(f.status))) {
       pollRef.current = setTimeout(async () => {
         const before = new Set(files.filter((f) => f.status === "ready").map((f) => f.file_id));
         const list = await refreshFiles();
@@ -77,9 +79,10 @@ export default function App() {
   const readyIds = files.filter((f) => f.status === "ready").map((f) => f.file_id);
   const activeIds = [...selected].filter((id) => readyIds.includes(id));
 
-  const newChat = () => { setSessionId(newSessionId()); setMessages([]); setSidebarOpen(false); setNotice(""); };
+  const newChat = () => { setTab("chat"); setSessionId(newSessionId()); setMessages([]); setSidebarOpen(false); setNotice(""); };
 
   const openChat = async (id) => {
+    setTab("chat");
     setSidebarOpen(false);
     setNotice("");
     try {
@@ -113,12 +116,30 @@ export default function App() {
     } finally { setBusy(false); }
   };
 
+  const summarize = async (file) => {
+    setTab("chat");
+    setBusy(true);
+    setNotice("");
+    setMessages((m) => [...m, { id: `u${Date.now()}`, role: "user", text: `Summarize ${file.filename}` }, { id: "pending", role: "bot", pending: true }]);
+    try {
+      const r = await api.summarize(file.file_id);
+      setMessages((m) => [...m.filter((x) => x.id !== "pending"), { id: `a${Date.now()}`, role: "bot", text: r.summary }]);
+    } catch (e) {
+      setMessages((m) => [...m.filter((x) => x.id !== "pending"), { id: `e${Date.now()}`, role: "error", text: e.message }]);
+    } finally { setBusy(false); }
+  };
+
   const upload = async (fileList) => {
     for (const f of fileList) {
       try { await api.upload(f); setNotice(""); setCorpus("uploads"); }
       catch (e) { setNotice(`Upload failed for ${f.name}: ${e.message}`); }
     }
     refreshFiles();
+  };
+
+  const addLink = async (url) => {
+    try { await api.addLink(url); setNotice(""); setCorpus("uploads"); refreshFiles(); return true; }
+    catch (e) { setNotice(e.message); return false; }
   };
 
   const removeFile = async (id) => {
@@ -145,7 +166,7 @@ export default function App() {
           </button>
         </header>
         {docsOpen && <DocsPanel files={files} selected={selected} onToggle={toggle} onDelete={removeFile} onUpload={upload}
-                                corpus={corpus} onCorpus={setCorpus} libraryAvailable={libraryAvailable} />}
+                                onSummarize={summarize} onAddLink={addLink} busy={busy} corpus={corpus} onCorpus={setCorpus} libraryAvailable={libraryAvailable} />}
         {needsKey && (
           <div className="banner">
             This server requires an API key.{" "}
@@ -155,8 +176,15 @@ export default function App() {
           </div>
         )}
         {notice && <div className="banner error" onClick={() => setNotice("")}>{notice}</div>}
-        <ChatView messages={messages} corpus={corpus} hasFiles={corpus === "library" || readyIds.length > 0} onPick={(q) => ask(q)} busy={busy} />
-        <Composer busy={busy} onSend={ask} onUpload={upload} corpus={corpus} scopeCount={activeIds.length} totalReady={readyIds.length} />
+        <nav className="tabs">
+          {[["chat", "Chat"], ["quiz", "Quiz"], ["flashcards", "Flashcards"]].map(([k, label]) => (
+            <button key={k} className={tab === k ? "on" : ""} aria-current={tab === k} onClick={() => setTab(k)}>{label}</button>
+          ))}
+        </nav>
+        <StudyPanel kind="quiz" files={files} hidden={tab !== "quiz"} />
+        <StudyPanel kind="flashcards" files={files} hidden={tab !== "flashcards"} />
+        {tab === "chat" && <ChatView messages={messages} corpus={corpus} hasFiles={corpus === "library" || readyIds.length > 0} onPick={(q) => ask(q)} busy={busy} />}
+        {tab === "chat" && <Composer busy={busy} onSend={ask} onUpload={upload} corpus={corpus} scopeCount={activeIds.length} totalReady={readyIds.length} />}
         {dragging && <div className="drop">Drop files to upload</div>}
       </main>
     </div>

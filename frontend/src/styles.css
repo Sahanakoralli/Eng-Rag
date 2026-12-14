@@ -127,3 +127,20 @@ aside.sidebar .account .who{font-weight:700}
   .empty-art{max-width:220px}
 }
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation-duration:.01ms!important}}
+
+/* ---- tabs, video link, quiz and flashcards ---- */
+.tabs{display:flex;gap:6px;padding:8px 18px}
+.tabs button.on{background:var(--acc);border-color:var(--acc);color:var(--acc-t)}
+.link-row{display:flex;gap:8px;margin-bottom:10px}
+.link-row input{flex:1;min-width:0;padding:7px 12px;border:1px solid var(--line);border-radius:10px}
+.study{flex:1;min-height:0;overflow:auto;padding:12px 18px;display:flex;flex-direction:column;gap:12px}
+.study[hidden]{display:none}
+.study>*{width:100%;max-width:720px;margin-inline:auto;flex-shrink:0}
+.study-bar{display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+.study-bar select{flex:1;min-width:0;padding:8px;border:1px solid var(--line);border-radius:10px;background:var(--card);font:inherit}
+.study-card{display:flex;flex-direction:column;gap:8px;padding:14px;border:1px solid var(--line);border-radius:12px;background:var(--card)}
+button.option{text-align:left}
+button.option:disabled{opacity:1}
+button.option.right{border-color:var(--ok);color:var(--ok);font-weight:700}
+button.option.wrong{border-color:var(--bad);color:var(--bad)}
+button.flash{min-height:220px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;font-size:19px;padding:24px;box-shadow:var(--shadow)}

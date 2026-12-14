@@ -32,6 +32,10 @@ class Settings:
     qa_log_path: str = os.getenv("QA_LOG_PATH", "./data/qa_log.jsonl")
     max_upload_mb: float = float(os.getenv("MAX_UPLOAD_MB", "50"))
     upload_ocr: bool = os.getenv("UPLOAD_OCR", "1") not in ("0", "false", "False")
+    max_media_mb: float = float(os.getenv("MAX_MEDIA_MB", "2000"))  # audio/video are much bigger
+    whisper_model: str = os.getenv("WHISPER_MODEL", "small")  # tiny | base | small | medium | large-v3
+    whisper_language: str = os.getenv("WHISPER_LANGUAGE", "")  # e.g. "en"; blank = detect
+    whisper_task: str = os.getenv("WHISPER_TASK", "translate")  # translate = English text from any language
     api_key: str = os.getenv("API_KEY", "")
     sparse_model: str = os.getenv("SPARSE_MODEL", "Qdrant/bm25")
     raw_dir: str = os.getenv("RAW_DIR", "./data/raw")
